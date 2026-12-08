@@ -1,0 +1,550 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../../../../data/repositories/nutrition_repository.dart';
+import '../../../../data/services/huggingface_food_service.dart';
+import '../../../core/theme/app_colors.dart';
+
+/// Profile screen matching Figma `101:475` with persistent profile editing,
+/// avatar upload, calorie goal plans, and live Hugging Face token testing.
+class ProfileScreen extends StatelessWidget {
+  const ProfileScreen({super.key, required this.repository, this.foodService});
+
+  final NutritionRepository repository;
+  final HuggingFaceFoodService? foodService;
+
+  Future<void> _pickAvatar(BuildContext context) async {
+    try {
+      final picker = ImagePicker();
+      final file = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 512,
+        imageQuality: 80,
+      );
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      final profile = repository.profile;
+      await repository.updateProfile(
+        name: profile.name,
+        role: profile.role,
+        dailyCalorieGoal: profile.dailyCalorieGoal,
+        avatarBase64: base64Encode(bytes),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _openEditProfile(BuildContext context) async {
+    final profile = repository.profile;
+    final nameCtrl = TextEditingController(text: profile.name);
+    final roleCtrl = TextEditingController(text: profile.role);
+    final goalCtrl = TextEditingController(
+      text: profile.dailyCalorieGoal.toString(),
+    );
+
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Edit Profile'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: 'Full Name'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: roleCtrl,
+              decoration: const InputDecoration(labelText: 'Role / Bio'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: goalCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Daily Calorie Goal (kcal)',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final goal = int.tryParse(goalCtrl.text.trim()) ?? 2000;
+              await repository.updateProfile(
+                name: nameCtrl.text.trim().isEmpty
+                    ? profile.name
+                    : nameCtrl.text.trim(),
+                role: roleCtrl.text.trim().isEmpty
+                    ? profile.role
+                    : roleCtrl.text.trim(),
+                dailyCalorieGoal: goal,
+              );
+              if (context.mounted) Navigator.pop(context);
+            },
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.primaryGreen,
+            ),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openGoalPlans(BuildContext context) async {
+    final plans = [
+      ('Weight Loss', 'Deficit target for steady fat loss', 1600),
+      ('Balanced Maintenance', 'Maintain energy & healthy weight', 2000),
+      ('Active / Muscle Gain', 'High-protein surplus target', 2600),
+    ];
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
+      ),
+      builder: (context) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Nutrition Goal Plans',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 12),
+            ...plans.map((p) {
+              final selected = repository.profile.dailyCalorieGoal == p.$3;
+              return Card(
+                elevation: 0,
+                color: selected
+                    ? AppColors.mintSurface
+                    : AppColors.creamSurface,
+                margin: const EdgeInsets.only(bottom: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: ListTile(
+                  title: Text(
+                    p.$1,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(p.$2),
+                  trailing: Text(
+                    '${p.$3} kcal',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.primaryGreenDark,
+                    ),
+                  ),
+                  onTap: () async {
+                    final current = repository.profile;
+                    await repository.updateProfile(
+                      name: current.name,
+                      role: current.role,
+                      dailyCalorieGoal: p.$3,
+                    );
+                    if (context.mounted) Navigator.pop(context);
+                  },
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAiModelSettings(BuildContext context) async {
+    final geminiCtrl = TextEditingController(text: repository.geminiApiKey);
+    final tokenCtrl = TextEditingController(text: repository.hfToken);
+    final endpointCtrl = TextEditingController(
+      text: repository.hfLocalEndpoint,
+    );
+    var useLocal = repository.useLocalServer;
+    String? statusMsg;
+    bool? statusOk;
+    var testing = false;
+
+    final testerService = foodService ?? HuggingFaceFoodService();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
+      ),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setModalState) => SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            24,
+            20,
+            24,
+            MediaQuery.viewInsetsOf(context).bottom + 28,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'AI Food Recognition Settings',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Built-in Offline: Food-101 ONNX • Optional Cloud: Gemini 2.5 Flash Vision (recognizes ANY meal, rice, biryani, homemade plates + full nutrition table)',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.primaryGreenDark,
+                ),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: geminiCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Gemini API Key (Recommended for ANY meal)',
+                  hintText: 'AIza...',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Prefer Local Python HF Server'),
+                subtitle: const Text(
+                  'Use backend/hf_food_server.py running nateraw/food locally',
+                ),
+                value: useLocal,
+                activeThumbColor: AppColors.primaryGreen,
+                onChanged: (val) => setModalState(() => useLocal = val),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: endpointCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Local Server URL',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: tokenCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Hugging Face Inference Token',
+                  hintText: 'hf_...',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              if (statusMsg != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  statusMsg!,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: statusOk == true
+                        ? AppColors.primaryGreenDark
+                        : AppColors.coral,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: testing
+                          ? null
+                          : () async {
+                              setModalState(() {
+                                testing = true;
+                                statusMsg = 'Testing connection...';
+                                statusOk = null;
+                              });
+                              final res = await testerService.testConnection(
+                                apiToken: tokenCtrl.text,
+                                geminiApiKey: geminiCtrl.text,
+                                localEndpoint: endpointCtrl.text,
+                                useLocalServer: useLocal,
+                              );
+                              if (!context.mounted) return;
+                              setModalState(() {
+                                testing = false;
+                                statusOk = res.ok;
+                                statusMsg = res.message;
+                              });
+                            },
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 50),
+                        side: const BorderSide(color: AppColors.primaryGreen),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      child: Text(
+                        testing ? 'Testing...' : 'Test Connection',
+                        style: const TextStyle(
+                          color: AppColors.primaryGreenDark,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () async {
+                        await repository.updateHfSettings(
+                          token: tokenCtrl.text,
+                          localEndpoint: endpointCtrl.text,
+                          useLocalServer: useLocal,
+                          geminiApiKey: geminiCtrl.text,
+                        );
+                        if (context.mounted) Navigator.pop(context);
+                      },
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 50),
+                        backgroundColor: AppColors.primaryGreen,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      child: const Text('Save Settings'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showSimpleInfo(BuildContext context, String title, String message) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: repository,
+      builder: (context, _) {
+        final user = repository.profile;
+
+        return SafeArea(
+          bottom: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: 24),
+            child: Column(
+              children: [
+                const SizedBox(height: 18),
+                const Text(
+                  'Profile',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.6,
+                    color: AppColors.headingDark,
+                  ),
+                ),
+                const SizedBox(height: 36),
+                GestureDetector(
+                  onTap: () => _pickAvatar(context),
+                  child: Stack(
+                    children: [
+                      ClipOval(
+                        child: user.avatarBase64 != null
+                            ? Image.memory(
+                                base64Decode(user.avatarBase64!),
+                                width: 160,
+                                height: 160,
+                                fit: BoxFit.cover,
+                              )
+                            : Image.asset(
+                                user.avatarAsset,
+                                width: 160,
+                                height: 160,
+                                fit: BoxFit.cover,
+                              ),
+                      ),
+                      Positioned(
+                        right: 12,
+                        bottom: 4,
+                        child: Container(
+                          width: 24,
+                          height: 24,
+                          decoration: BoxDecoration(
+                            color: AppColors.coral,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2),
+                          ),
+                          alignment: Alignment.center,
+                          child: SvgPicture.asset(
+                            'assets/icons/profile_crown.svg',
+                            width: 12,
+                            height: 8,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 24),
+                Text(
+                  user.name,
+                  style: const TextStyle(
+                    fontSize: 25,
+                    fontWeight: FontWeight.w400,
+                    letterSpacing: 1.25,
+                    color: AppColors.textDark,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  user.role,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w400,
+                    letterSpacing: 0.8,
+                    color: Color(0xFFA1A1A1),
+                  ),
+                ),
+                const SizedBox(height: 32),
+                _ProfileMenuRow(
+                  iconAsset: 'assets/icons/menu_profile.svg',
+                  title: 'Edit Profile',
+                  onTap: () => _openEditProfile(context),
+                ),
+                _ProfileMenuRow(
+                  iconAsset: 'assets/icons/menu_paper.svg',
+                  title: 'Daily Calories & Meal History',
+                  onTap: () => context.push('/history'),
+                ),
+                _ProfileMenuRow(
+                  iconAsset: 'assets/icons/menu_star.svg',
+                  title: 'Renew Plans',
+                  onTap: () => _openGoalPlans(context),
+                ),
+                _ProfileMenuRow(
+                  iconAsset: 'assets/icons/menu_setting.svg',
+                  title: 'Settings',
+                  onTap: () => _openAiModelSettings(context),
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 32, vertical: 8),
+                  child: Divider(height: 1, color: AppColors.divider),
+                ),
+                _ProfileMenuRow(
+                  iconAsset: 'assets/icons/menu_paper.svg',
+                  title: 'Terms & Privacy Policy',
+                  onTap: () => _showSimpleInfo(
+                    context,
+                    'Terms & Privacy Policy',
+                    'Food photos are analyzed via the open-source Hugging Face nateraw/food model. Nutrition searches use OpenFoodFacts.',
+                  ),
+                ),
+                _ProfileMenuRow(
+                  iconAsset: 'assets/icons/menu_logout.svg',
+                  title: 'Log Out',
+                  onTap: () async {
+                    await repository.resetOnboarding();
+                    if (context.mounted) context.go('/onboarding');
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ProfileMenuRow extends StatelessWidget {
+  const _ProfileMenuRow({
+    required this.iconAsset,
+    required this.title,
+    required this.onTap,
+  });
+
+  final String iconAsset;
+  final String title;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: AppColors.divider, width: 1.2),
+            boxShadow: AppShadows.subtle,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: AppColors.creamSurface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.creamBorder),
+                ),
+                alignment: Alignment.center,
+                child: SvgPicture.asset(iconAsset, width: 26, height: 26),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.2,
+                    color: AppColors.textBody,
+                  ),
+                ),
+              ),
+              SvgPicture.asset(
+                'assets/icons/icon_arrow_right_light.svg',
+                width: 22,
+                height: 22,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

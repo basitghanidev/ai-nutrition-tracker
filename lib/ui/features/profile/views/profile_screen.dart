@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../../data/repositories/nutrition_repository.dart';
 import '../../../../data/services/huggingface_food_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/widgets/app_toast.dart';
 
 /// Profile screen matching Figma `101:475` with persistent profile editing,
 /// avatar upload, calorie goal plans, and live Hugging Face token testing.
@@ -333,6 +334,299 @@ class ProfileScreen extends StatelessWidget {
     );
   }
 
+  Future<void> _openCloudAuthSheet(BuildContext context) async {
+    final emailCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    var isSignUp = false;
+    var busy = false;
+    String? feedbackMsg;
+    var feedbackOk = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
+      ),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setModalState) => ListenableBuilder(
+          listenable: repository,
+          builder: (sheetContext, _) {
+            return SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                24,
+                20,
+                24,
+                MediaQuery.viewInsetsOf(sheetContext).bottom + 28,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 44,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.black12,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  const Text(
+                    'Supabase Cloud Sync & Account',
+                    style: TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.headingDark,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    repository.isSignedIn
+                        ? 'Signed in as ${repository.cloudEmail}. Meals, favorites, hydration, and calorie goals sync securely via Row-Level Security.'
+                        : 'Optional: sign in to back up and sync your meals, water intake, and goals across devices. Guest mode always works locally.',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      height: 1.45,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  if (repository.isSignedIn) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: AppColors.mintSurface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: AppColors.mintBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.cloud_done_rounded,
+                            color: AppColors.primaryGreen,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Connected: ${repository.cloudEmail}',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.primaryGreenDark,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: busy
+                                ? null
+                                : () async {
+                                    await repository.signOutCloud();
+                                    if (sheetContext.mounted) {
+                                      Navigator.pop(sheetContext);
+                                    }
+                                    if (context.mounted) {
+                                      showAppSuccessToast(
+                                        context,
+                                        'Signed out — Guest Mode active',
+                                      );
+                                    }
+                                  },
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 48),
+                              side: const BorderSide(color: AppColors.coral),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                            child: const Text(
+                              'Sign Out',
+                              style: TextStyle(color: AppColors.coral),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: busy
+                                ? null
+                                : () async {
+                                    setModalState(() => busy = true);
+                                    final res = await repository.syncNow();
+                                    if (!sheetContext.mounted) return;
+                                    setModalState(() {
+                                      busy = false;
+                                      feedbackOk = res.ok;
+                                      feedbackMsg = res.message;
+                                    });
+                                  },
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 48),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                            child: Text(busy ? 'Syncing...' : 'Sync Now'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ] else ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ChoiceChip(
+                            label: const Center(child: Text('Sign In')),
+                            selected: !isSignUp,
+                            onSelected: (_) => setModalState(() {
+                              isSignUp = false;
+                              feedbackMsg = null;
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ChoiceChip(
+                            label: const Center(child: Text('Create Account')),
+                            selected: isSignUp,
+                            onSelected: (_) => setModalState(() {
+                              isSignUp = true;
+                              feedbackMsg = null;
+                            }),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(
+                        labelText: 'Email Address',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: passCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Password (min 6 characters)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    if (feedbackMsg != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        feedbackMsg!,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: feedbackOk
+                              ? AppColors.primaryGreenDark
+                              : AppColors.coralText,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: FilledButton(
+                        onPressed: busy
+                            ? null
+                            : () async {
+                                final email = emailCtrl.text.trim();
+                                final pass = passCtrl.text;
+                                if (!email.contains('@') || pass.length < 6) {
+                                  setModalState(() {
+                                    feedbackOk = false;
+                                    feedbackMsg =
+                                        'Enter a valid email and a password of 6+ characters.';
+                                  });
+                                  return;
+                                }
+                                setModalState(() {
+                                  busy = true;
+                                  feedbackMsg = null;
+                                });
+                                if (isSignUp) {
+                                  final res = await repository.signUpWithEmail(
+                                    email,
+                                    pass,
+                                  );
+                                  if (!sheetContext.mounted) return;
+                                  setModalState(() {
+                                    busy = false;
+                                    feedbackOk = res.ok;
+                                    feedbackMsg = res.message;
+                                  });
+                                  if (res.ok && !res.needsEmailConfirmation) {
+                                    Navigator.pop(sheetContext);
+                                    if (context.mounted) {
+                                      showAppSuccessToast(
+                                        context,
+                                        'Account synced with Supabase!',
+                                      );
+                                    }
+                                  }
+                                } else {
+                                  final res = await repository.signInWithEmail(
+                                    email,
+                                    pass,
+                                  );
+                                  if (!sheetContext.mounted) return;
+                                  setModalState(() {
+                                    busy = false;
+                                    feedbackOk = res.ok;
+                                    feedbackMsg = res.message;
+                                  });
+                                  if (res.ok) {
+                                    Navigator.pop(sheetContext);
+                                    if (context.mounted) {
+                                      showAppSuccessToast(
+                                        context,
+                                        'Signed in & synced!',
+                                      );
+                                    }
+                                  }
+                                }
+                              },
+                        style: FilledButton.styleFrom(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                        child: Text(
+                          busy
+                              ? 'Connecting...'
+                              : isSignUp
+                              ? 'Create Account'
+                              : 'Sign In & Sync',
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   void _showSimpleInfo(BuildContext context, String title, String message) {
     showDialog<void>(
       context: context,
@@ -562,11 +856,65 @@ class ProfileScreen extends StatelessWidget {
                     color: Color(0xFFA1A1A1),
                   ),
                 ),
-                const SizedBox(height: 32),
+                const SizedBox(height: 10),
+                InkWell(
+                  onTap: () => _openCloudAuthSheet(context),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: repository.isSignedIn
+                          ? AppColors.mintSurface
+                          : AppColors.creamSurface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: repository.isSignedIn
+                            ? AppColors.mintBorder
+                            : AppColors.creamBorder,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          repository.isSignedIn
+                              ? Icons.cloud_done_rounded
+                              : Icons.cloud_outlined,
+                          size: 15,
+                          color: repository.isSignedIn
+                              ? AppColors.primaryGreen
+                              : AppColors.textMuted,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          repository.isSignedIn
+                              ? 'Cloud Sync: ${repository.cloudEmail}'
+                              : 'Guest Mode • Tap for Cloud Sync',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: repository.isSignedIn
+                                ? AppColors.primaryGreenDark
+                                : AppColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 24),
                 _ProfileMenuRow(
                   iconAsset: 'assets/icons/menu_profile.svg',
                   title: 'Edit Profile',
                   onTap: () => _openEditProfile(context),
+                ),
+                _ProfileMenuRow(
+                  iconAsset: 'assets/icons/menu_paper.svg',
+                  title: 'Cloud Account & Sync',
+                  onTap: () => _openCloudAuthSheet(context),
                 ),
                 _ProfileMenuRow(
                   iconAsset: 'assets/icons/menu_paper.svg',
@@ -605,6 +953,9 @@ class ProfileScreen extends StatelessWidget {
                   iconAsset: 'assets/icons/menu_logout.svg',
                   title: 'Log Out',
                   onTap: () async {
+                    if (repository.isSignedIn) {
+                      await repository.signOutCloud();
+                    }
                     await repository.resetOnboarding();
                     if (context.mounted) context.go('/onboarding');
                   },

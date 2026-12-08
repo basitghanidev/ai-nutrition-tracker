@@ -1,21 +1,27 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../../domain/models/nutrition_models.dart';
 import '../services/open_food_facts_service.dart';
 import '../services/preferences_service.dart';
+import '../services/supabase_cloud_service.dart';
 import 'nutrition_catalog.dart';
 
 /// Single source of truth for app state: favorites, catalog, weekly progress,
-/// user profile, live nutrition search, and Hugging Face model configuration.
+/// user profile, live nutrition search, and Supabase cloud sync.
 class NutritionRepository extends ChangeNotifier {
   NutritionRepository({
     required PreferencesService preferencesService,
     OpenFoodFactsService? openFoodFactsService,
+    SupabaseCloudService? cloudService,
   }) : _prefs = preferencesService,
-       _offService = openFoodFactsService ?? OpenFoodFactsService();
+       _offService = openFoodFactsService ?? OpenFoodFactsService(),
+       _cloud = cloudService ?? SupabaseCloudService();
 
   final PreferencesService _prefs;
   final OpenFoodFactsService _offService;
+  final SupabaseCloudService _cloud;
 
   List<FoodItem> _customFoods = [];
   List<String> _favoriteFoodIds = [
@@ -45,6 +51,9 @@ class NutritionRepository extends ChangeNotifier {
   bool _useLocalServer = false;
   String _geminiApiKey = '';
   int _todayWaterMl = 0;
+  SupabaseSession? _cloudSession;
+  bool _isSyncing = false;
+  DateTime? _lastSyncedAt;
 
   bool get initialized => _initialized;
   bool get onboardingSeen => _onboardingSeen;
@@ -56,6 +65,10 @@ class NutritionRepository extends ChangeNotifier {
   String get geminiApiKey => _geminiApiKey;
   int get todayWaterMl => _todayWaterMl;
   int get waterGoalMl => 2000;
+  bool get isSignedIn => _cloudSession != null;
+  String? get cloudEmail => _cloudSession?.email;
+  bool get isSyncing => _isSyncing;
+  DateTime? get lastSyncedAt => _lastSyncedAt;
 
   static String _dayKey(DateTime day) =>
       '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
@@ -163,14 +176,27 @@ class NutritionRepository extends ChangeNotifier {
     _useLocalServer = await _prefs.getUseLocalServer();
     _geminiApiKey = await _prefs.getGeminiApiKey();
     _todayWaterMl = await _prefs.getWaterMlForDate(_dayKey(DateTime.now()));
+    _cloudSession = await _prefs.getSupabaseSession();
     _initialized = true;
     notifyListeners();
+    if (_cloudSession != null) {
+      unawaited(syncNow());
+    }
   }
 
   Future<void> addWaterMl(int deltaMl) async {
     _todayWaterMl = (_todayWaterMl + deltaMl).clamp(0, 6000);
     await _prefs.setWaterMlForDate(_dayKey(DateTime.now()), _todayWaterMl);
     notifyListeners();
+    final session = _cloudSession;
+    if (session != null) {
+      unawaited(
+        _runAuthed(
+          (s) =>
+              _cloud.upsertWaterLog(s, _dayKey(DateTime.now()), _todayWaterMl),
+        ),
+      );
+    }
   }
 
   List<MealLogEntry> _seedWeeklyLogs() {
@@ -234,13 +260,23 @@ class NutritionRepository extends ChangeNotifier {
 
   Future<void> toggleFavoriteFood(FoodItem item) async {
     await _ensureCustomFoodStored(item);
-    if (_favoriteFoodIds.contains(item.id)) {
-      _favoriteFoodIds.remove(item.id);
-    } else {
+    final added = !_favoriteFoodIds.contains(item.id);
+    if (added) {
       _favoriteFoodIds.add(item.id);
+    } else {
+      _favoriteFoodIds.remove(item.id);
     }
     await _prefs.setFavoriteFoodIds(_favoriteFoodIds);
     notifyListeners();
+    if (_cloudSession != null) {
+      unawaited(
+        _runAuthed(
+          (s) => added
+              ? _cloud.upsertFavoriteFood(s, item)
+              : _cloud.deleteFavoriteFood(s, item.id),
+        ),
+      );
+    }
   }
 
   Future<void> addFavoriteFood(FoodItem item) async {
@@ -249,17 +285,30 @@ class NutritionRepository extends ChangeNotifier {
       _favoriteFoodIds.add(item.id);
       await _prefs.setFavoriteFoodIds(_favoriteFoodIds);
       notifyListeners();
+      if (_cloudSession != null) {
+        unawaited(_runAuthed((s) => _cloud.upsertFavoriteFood(s, item)));
+      }
     }
   }
 
   Future<void> toggleFavoriteRecipe(String recipeId) async {
-    if (_favoriteRecipeIds.contains(recipeId)) {
-      _favoriteRecipeIds.remove(recipeId);
-    } else {
+    final added = !_favoriteRecipeIds.contains(recipeId);
+    if (added) {
       _favoriteRecipeIds.add(recipeId);
+    } else {
+      _favoriteRecipeIds.remove(recipeId);
     }
     await _prefs.setFavoriteRecipeIds(_favoriteRecipeIds);
     notifyListeners();
+    if (_cloudSession != null) {
+      unawaited(
+        _runAuthed(
+          (s) => added
+              ? _cloud.upsertFavoriteRecipe(s, recipeId)
+              : _cloud.deleteFavoriteRecipe(s, recipeId),
+        ),
+      );
+    }
   }
 
   Future<void> logMeal(FoodItem item, {String sourceLabel = 'AI Scan'}) async {
@@ -276,12 +325,18 @@ class NutritionRepository extends ChangeNotifier {
     _mealLogs = [entry, ..._mealLogs];
     await _prefs.saveMealLogs(_mealLogs);
     notifyListeners();
+    if (_cloudSession != null) {
+      unawaited(_runAuthed((s) => _cloud.upsertMealLog(s, entry)));
+    }
   }
 
   Future<void> removeMealLog(String id) async {
     _mealLogs = _mealLogs.where((e) => e.id != id).toList();
     await _prefs.saveMealLogs(_mealLogs);
     notifyListeners();
+    if (_cloudSession != null) {
+      unawaited(_runAuthed((s) => _cloud.deleteMealLogByClientId(s, id)));
+    }
   }
 
   Future<void> updateProfile({
@@ -298,6 +353,160 @@ class NutritionRepository extends ChangeNotifier {
     );
     await _prefs.saveUserProfile(_profile);
     notifyListeners();
+    if (_cloudSession != null) {
+      unawaited(_runAuthed((s) => _cloud.upsertProfile(s, _profile)));
+    }
+  }
+
+  Future<({bool ok, String message, bool needsEmailConfirmation})>
+  signUpWithEmail(String email, String password) async {
+    final res = await _cloud.signUp(
+      email: email,
+      password: password,
+      fullName: _profile.name,
+    );
+    if (!res.ok) {
+      return (ok: false, message: res.message, needsEmailConfirmation: false);
+    }
+    if (res.session != null) {
+      _cloudSession = res.session;
+      await _prefs.saveSupabaseSession(_cloudSession);
+      await _pushLocalToCloud(res.session!);
+      _lastSyncedAt = DateTime.now();
+      notifyListeners();
+    }
+    return (
+      ok: true,
+      message: res.message,
+      needsEmailConfirmation: res.needsEmailConfirmation,
+    );
+  }
+
+  Future<({bool ok, String message})> signInWithEmail(
+    String email,
+    String password,
+  ) async {
+    final res = await _cloud.signIn(email: email, password: password);
+    if (!res.ok || res.session == null) {
+      return (ok: false, message: res.message);
+    }
+    _cloudSession = res.session;
+    await _prefs.saveSupabaseSession(_cloudSession);
+    await syncNow();
+    return (ok: true, message: 'Signed in & synced with Supabase.');
+  }
+
+  Future<void> signOutCloud() async {
+    final session = _cloudSession;
+    _cloudSession = null;
+    _lastSyncedAt = null;
+    await _prefs.saveSupabaseSession(null);
+    notifyListeners();
+    if (session != null) {
+      await _cloud.signOut(session.accessToken);
+    }
+  }
+
+  Future<({bool ok, String message})> syncNow() async {
+    var session = _cloudSession;
+    if (session == null) {
+      return (ok: false, message: 'Sign in first to sync with cloud.');
+    }
+    _isSyncing = true;
+    notifyListeners();
+    try {
+      final todayKey = _dayKey(DateTime.now());
+      var snap = await _cloud.fetchCloudSnapshot(session, todayKey);
+      if (snap == null && session.refreshToken.isNotEmpty) {
+        final refreshed = await _cloud.refreshSession(session.refreshToken);
+        if (refreshed != null) {
+          session = refreshed;
+          _cloudSession = refreshed;
+          await _prefs.saveSupabaseSession(refreshed);
+          snap = await _cloud.fetchCloudSnapshot(session, todayKey);
+        }
+      }
+
+      if (snap == null) {
+        return (ok: false, message: 'Cloud sync unavailable right now.');
+      }
+
+      if (snap.name == null && snap.mealLogs.isEmpty) {
+        // Brand-new cloud account: seed cloud from local progress.
+        await _pushLocalToCloud(session);
+      } else {
+        if (snap.name != null && snap.name!.trim().isNotEmpty) {
+          _profile = _profile.copyWith(
+            name: snap.name!,
+            role: snap.role ?? _profile.role,
+            dailyCalorieGoal:
+                snap.dailyCalorieGoal ?? _profile.dailyCalorieGoal,
+          );
+          await _prefs.saveUserProfile(_profile);
+        }
+        if (snap.mealLogs.isNotEmpty) {
+          final mergedById = <String, MealLogEntry>{
+            for (final e in _mealLogs) e.id: e,
+            for (final e in snap.mealLogs) e.id: e,
+          };
+          _mealLogs = mergedById.values.toList()
+            ..sort((a, b) => b.loggedAt.compareTo(a.loggedAt));
+          await _prefs.saveMealLogs(_mealLogs);
+        }
+        if (snap.todayWaterMl != null && snap.todayWaterMl! > _todayWaterMl) {
+          _todayWaterMl = snap.todayWaterMl!;
+          await _prefs.setWaterMlForDate(todayKey, _todayWaterMl);
+        }
+        for (final food in snap.favoriteFoods) {
+          await _ensureCustomFoodStored(food);
+          if (!_favoriteFoodIds.contains(food.id)) {
+            _favoriteFoodIds.add(food.id);
+          }
+        }
+        await _prefs.setFavoriteFoodIds(_favoriteFoodIds);
+        for (final rid in snap.favoriteRecipeIds) {
+          if (!_favoriteRecipeIds.contains(rid)) {
+            _favoriteRecipeIds.add(rid);
+          }
+        }
+        await _prefs.setFavoriteRecipeIds(_favoriteRecipeIds);
+      }
+      _lastSyncedAt = DateTime.now();
+      return (ok: true, message: 'Synced cleanly with Supabase.');
+    } catch (_) {
+      return (ok: false, message: 'Sync paused — offline or timed out.');
+    } finally {
+      _isSyncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _pushLocalToCloud(SupabaseSession session) async {
+    await _cloud.upsertProfile(session, _profile);
+    await _cloud.upsertWaterLog(
+      session,
+      _dayKey(DateTime.now()),
+      _todayWaterMl,
+    );
+    for (final entry in _mealLogs.take(30)) {
+      await _cloud.upsertMealLog(session, entry);
+    }
+    for (final food in favoriteFoods) {
+      await _cloud.upsertFavoriteFood(session, food);
+    }
+    for (final rid in _favoriteRecipeIds) {
+      await _cloud.upsertFavoriteRecipe(session, rid);
+    }
+  }
+
+  Future<void> _runAuthed(Future<void> Function(SupabaseSession s) task) async {
+    final s = _cloudSession;
+    if (s == null) return;
+    try {
+      await task(s);
+      _lastSyncedAt = DateTime.now();
+      notifyListeners();
+    } catch (_) {}
   }
 
   Future<void> updateHfSettings({

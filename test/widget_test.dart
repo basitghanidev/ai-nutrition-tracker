@@ -12,6 +12,7 @@ import 'package:kcal_nutrition/data/repositories/nutrition_repository.dart';
 import 'package:kcal_nutrition/data/services/huggingface_food_service.dart';
 import 'package:kcal_nutrition/data/services/open_food_facts_service.dart';
 import 'package:kcal_nutrition/data/services/preferences_service.dart';
+import 'package:kcal_nutrition/data/services/supabase_cloud_service.dart';
 import 'package:kcal_nutrition/main.dart';
 
 void main() {
@@ -410,6 +411,92 @@ void main() {
       expect(res.primary.foodItem.fiberG, 4);
       expect(res.primary.foodItem.sodiumMg, 610);
       expect(res.primary.foodItem.servingSize, '1 plate (~350g)');
+    },
+  );
+
+  test(
+    'SupabaseCloudService authenticates and syncs meal logs via MockClient',
+    () async {
+      final mockClient = MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/auth/v1/token')) {
+          return http.Response(
+            jsonEncode({
+              'access_token': 'jwt_test_123',
+              'refresh_token': 'ref_test_123',
+              'user': {'id': 'user_uuid_1', 'email': 'basit@example.com'},
+            }),
+            200,
+          );
+        }
+        if (path.endsWith('/auth/v1/signup')) {
+          return http.Response(
+            jsonEncode({
+              'user': {'id': 'user_uuid_1', 'email': 'basit@example.com'},
+            }),
+            200,
+          );
+        }
+        if (path.contains('/rest/v1/user_profiles') &&
+            request.method == 'GET') {
+          return http.Response(
+            jsonEncode([
+              {
+                'name': 'Basit Ghani',
+                'role': 'Full-Stack Dev',
+                'daily_calorie_goal': 2200,
+              },
+            ]),
+            200,
+          );
+        }
+        if (path.contains('/rest/v1/meal_logs') && request.method == 'GET') {
+          return http.Response(
+            jsonEncode([
+              {
+                'client_id': 'cloud_meal_1',
+                'food_name': 'Grilled Salmon',
+                'calories_kcal': 365,
+                'protein_g': 34,
+                'fat_g': 22,
+                'carbs_g': 4,
+                'source_label': 'Dinner',
+                'logged_at': DateTime.now().toUtc().toIso8601String(),
+              },
+            ]),
+            200,
+          );
+        }
+        if (request.method == 'GET') {
+          return http.Response('[]', 200);
+        }
+        return http.Response('[]', 201);
+      });
+
+      final cloud = SupabaseCloudService(client: mockClient);
+      final repo = NutritionRepository(
+        preferencesService: PreferencesService(),
+        cloudService: cloud,
+      );
+      await repo.init();
+
+      final signUpRes = await repo.signUpWithEmail(
+        'basit@example.com',
+        'secret123',
+      );
+      expect(signUpRes.ok, isTrue);
+      expect(signUpRes.needsEmailConfirmation, isTrue);
+
+      final signInRes = await repo.signInWithEmail(
+        'basit@example.com',
+        'secret123',
+      );
+      expect(signInRes.ok, isTrue);
+      expect(repo.isSignedIn, isTrue);
+      expect(repo.cloudEmail, 'basit@example.com');
+      expect(repo.profile.name, 'Basit Ghani');
+      expect(repo.profile.dailyCalorieGoal, 2200);
+      expect(repo.mealLogs.any((m) => m.foodName == 'Grilled Salmon'), isTrue);
     },
   );
 }

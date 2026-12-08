@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../domain/models/nutrition_models.dart';
+import 'supabase_cloud_service.dart';
 
 /// Persists user profile, favorites, custom foods, meal logs, and Hugging Face settings.
 class PreferencesService {
@@ -19,6 +20,7 @@ class PreferencesService {
   static const _kHfUseLocal = 'hf_use_local_server';
   static const _kGeminiKey = 'gemini_api_key';
   static const _kWaterPrefix = 'water_ml_';
+  static const _kSupabaseSession = 'supabase_session_v1';
 
   Future<SharedPreferences> get _prefs => SharedPreferences.getInstance();
 
@@ -122,4 +124,26 @@ class PreferencesService {
 
   Future<void> setWaterMlForDate(String dateKey, int ml) async =>
       (await _prefs).setInt('$_kWaterPrefix$dateKey', ml);
+
+  Future<SupabaseSession?> getSupabaseSession() async {
+    final raw = (await _prefs).getString(_kSupabaseSession);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final map = jsonDecode(raw);
+      if (map is Map<String, dynamic>) {
+        final s = SupabaseSession.fromJson(map);
+        return s.accessToken.isNotEmpty && s.userId.isNotEmpty ? s : null;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> saveSupabaseSession(SupabaseSession? session) async {
+    final p = await _prefs;
+    if (session == null) {
+      await p.remove(_kSupabaseSession);
+    } else {
+      await p.setString(_kSupabaseSession, jsonEncode(session.toJson()));
+    }
+  }
 }

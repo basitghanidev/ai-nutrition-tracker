@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:go_router/go_router.dart';
 
 import 'data/repositories/nutrition_repository.dart';
@@ -11,7 +10,6 @@ import 'ui/core/widgets/portfolio_showcase_frame.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  usePathUrlStrategy();
   runApp(const KcalNutritionApp());
 }
 

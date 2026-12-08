@@ -82,18 +82,73 @@ class PortfolioShowcaseFrame extends StatelessWidget {
                         ),
                         const SizedBox(height: 14),
                         Text(
-                          'Full-stack Flutter app with on-device Food-101 ONNX vision recognition, optional Gemini 2.5 Flash meal nutrition breakdown, Nutrition Facts Tables, 7-day calorie & hydration diary, and OpenFoodFacts search.',
+                          'Full-stack Flutter app with on-device Food-101 ONNX vision recognition, Nutrition Facts Tables, 7-day calorie & hydration diary, and OpenFoodFacts search — 100% ready to explore with zero API keys required.',
                           style: TextStyle(
                             fontSize: 15,
                             height: 1.55,
-                            color: Colors.white.withValues(alpha: 0.84),
+                            color: Colors.white.withValues(alpha: 0.86),
                           ),
                         ),
-                        const SizedBox(height: 22),
-                        Wrap(
+                        const SizedBox(height: 18),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.16),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text(
+                                'App Theme: ',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                              ...const [
+                                Color(0xFF1F7A3E),
+                                Color(0xFFE85A47),
+                                Color(0xFF5D579E),
+                                Color(0xFFFAF3E8),
+                              ].map(
+                                (c) => Container(
+                                  width: 14,
+                                  height: 14,
+                                  margin: const EdgeInsets.only(right: 6),
+                                  decoration: BoxDecoration(
+                                    color: c,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.white54,
+                                      width: 1,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const Text(
+                                'Signika • Zero-Key Mode',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.splashWordmark,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        const Wrap(
                           spacing: 10,
                           runSpacing: 10,
-                          children: const [
+                          children: [
                             _ShowcaseBadge(
                               icon: Icons.memory_rounded,
                               label: 'On-Device ONNX AI',

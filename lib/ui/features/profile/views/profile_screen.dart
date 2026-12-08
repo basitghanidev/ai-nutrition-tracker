@@ -336,15 +336,138 @@ class ProfileScreen extends StatelessWidget {
   void _showSimpleInfo(BuildContext context, String title, String message) {
     showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text(title),
         content: Text(message),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Close'),
           ),
         ],
+      ),
+    );
+  }
+
+  void _openAboutAppSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
+      ),
+      builder: (sheetContext) => SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 18, 24, 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 44,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.black12,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              'About kcal Nutrition',
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                color: AppColors.headingDark,
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'AI-powered nutrition tracker designed for instant calorie logging, Nutrition Facts analysis, and daily hydration tracking.',
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.45,
+                color: AppColors.textMuted,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.mintSurface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppColors.mintBorder),
+              ),
+              child: const Row(
+                children: [
+                  Icon(
+                    Icons.verified_user_outlined,
+                    color: AppColors.primaryGreen,
+                  ),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Works out of the box with ZERO API keys: uses On-Device Food-101 ONNX AI, Reference Meal Samples, and OpenFoodFacts.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.primaryGreenDark,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'App Design System & Theme',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: AppColors.headingDark,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _ThemeSwatchChip(
+                  color: AppColors.primaryGreen,
+                  label: 'Forest Green #1F7A3E',
+                ),
+                _ThemeSwatchChip(
+                  color: AppColors.coral,
+                  label: 'Terracotta #E85A47',
+                ),
+                _ThemeSwatchChip(
+                  color: AppColors.lavender,
+                  label: 'Indigo #5D579E',
+                ),
+                _ThemeSwatchChip(
+                  color: AppColors.creamSurface,
+                  label: 'Cream #FAF3E8',
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'Typography: Signika (UI & headings) + Nunito (wordmark)',
+              style: TextStyle(fontSize: 12.5, color: AppColors.textMuted),
+            ),
+            const SizedBox(height: 18),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: FilledButton(
+                onPressed: () => Navigator.pop(sheetContext),
+                child: const Text('Got It'),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -461,11 +584,16 @@ class ProfileScreen extends StatelessWidget {
                 ),
                 _ProfileMenuRow(
                   iconAsset: 'assets/icons/menu_paper.svg',
+                  title: 'About App & Theme',
+                  onTap: () => _openAboutAppSheet(context),
+                ),
+                _ProfileMenuRow(
+                  iconAsset: 'assets/icons/menu_paper.svg',
                   title: 'Terms & Privacy Policy',
                   onTap: () => _showSimpleInfo(
                     context,
                     'Terms & Privacy Policy',
-                    'Food photos are analyzed via the open-source Hugging Face nateraw/food model. Nutrition searches use OpenFoodFacts.',
+                    'Food photos are analyzed offline on-device via Lumia101/Food101-EfficientNet-B0 (ONNX) with optional Gemini 2.5 Flash Vision or Hugging Face nateraw/food. Live food searches use OpenFoodFacts.',
                   ),
                 ),
                 _ProfileMenuRow(
@@ -544,6 +672,48 @@ class _ProfileMenuRow extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ThemeSwatchChip extends StatelessWidget {
+  const _ThemeSwatchChip({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.divider),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 14,
+            height: 14,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: Border.all(color: AppColors.divider),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textBody,
+            ),
+          ),
+        ],
       ),
     );
   }

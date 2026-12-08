@@ -457,6 +457,11 @@ class ProfileScreen extends StatelessWidget {
               'Typography: Signika (UI & headings) + Nunito (wordmark)',
               style: TextStyle(fontSize: 12.5, color: AppColors.textMuted),
             ),
+            const SizedBox(height: 8),
+            const Text(
+              'UI Credit: Based on the free "Nutrition App UI" kit from Figma Community, extended with custom AI scanning, Nutrition Facts Table, and 7-day diary.',
+              style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+            ),
             const SizedBox(height: 18),
             SizedBox(
               width: double.infinity,

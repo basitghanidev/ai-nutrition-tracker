@@ -11,7 +11,7 @@
 [![Hugging Face](https://img.shields.io/badge/Model-Food--101_EfficientNet--B0-FFD21E?style=flat-square&logo=huggingface&logoColor=black)](https://huggingface.co/Lumia101/Food101-EfficientNet-B0)
 [![Gemini Vision](https://img.shields.io/badge/Optional_AI-Gemini_2.5_Flash-4285F4?style=flat-square&logo=googlegemini&logoColor=white)](https://ai.google.dev)
 
-![kcal Portfolio Showcase](docs/portfolio_thumbnail.png)
+![kcal Project Preview](docs/project_preview.png)
 
 </div>
 
